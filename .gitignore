@@ -1,0 +1,15 @@
+*.elf
+*.bin
+*.iso
+*.cdi
+
+*.o
+*.DS_Store
+Thumbs.db
+*~
+*.swp
+build/
+media/
+textures/
+scripts/
+romdisk/
