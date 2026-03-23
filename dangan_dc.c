@@ -272,8 +272,9 @@ void draw_textbox_bg(){
 }
 
 // ======================================================================================================================================= //
-// == draw_text is a Placeholder until I replace it for textured fonts                                                                  == //
+// == draw_text is a Placeholder and is broken                                                                  == //
 // ======================================================================================================================================= //
+/*
 
 void draw_text(float x, float y, const char *text) {
     while (*text) {
@@ -284,7 +285,8 @@ void draw_text(float x, float y, const char *text) {
         }
     }
 }
-
+    
+*/
 
 void update_script(DialogueManager *dm, PopupCharacter popup_characters[]){
 
@@ -436,7 +438,7 @@ int main(int argc, char *argv[]) {
     dm.file = fopen("/rd/e00_000_000.lin", "rb");
     fseek(dm.file, 16, SEEK_SET);
     dm.waiting_for_input = 0;
-    dm.window_visible = 1;
+    dm.window_visible = 0;
     dm.script_finished = 0;
 
     strcpy(dm.current_speaker, "MONOKUMA");
