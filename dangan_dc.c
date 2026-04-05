@@ -68,7 +68,7 @@ typedef struct {
     uint32_t text_section_offset;         
     uint32_t opcode_base_offset;
     char current_speaker[32];
-    char current_dialogue[512];
+    char current_dialogue[2048];
     int window_visible;
     int script_finished;           // 1obv
     
@@ -117,7 +117,7 @@ int opcode_args[256] = {0};
 void init_opcode_table(){
 
     opcode_args[0x00] = 2;
-    opcode_args[0x01] = 3;
+    opcode_args[0x01] = 3; //load sprite
     opcode_args[0x02] = 2;
     opcode_args[0x03] = 1;
     opcode_args[0x04] = 4;
@@ -200,29 +200,37 @@ pvr_ptr_t load_vqv(const char *filename, int *width, int *height) {
     fread(txr, 1, size, f);
     fclose(f);
 
-    *width = 1024;
-    *height = 1024;
+    *width = 256;
+    *height = 256;
 
     return txr;
 }
 
 void get_dialogue(DialogueManager *dm, uint16_t text_id ){
-    long file_pos = ftell(dm->file); // Orginal position
-    fseek(dm->file, 0x08, SEEK_SET);
-    uint32_t text_section_offset = 0;
-    fread(&text_section_offset, 4, 1, dm->file);
-    fseek(dm->file, dm->text_section_offset + (text_id * 4), SEEK_SET);
+    long file_pos = ftell(dm->file);
+    uint32_t text_section_offset = dm->text_section_offset;
 
-    fseek(dm->file, text_section_offset + (text_id * 4), SEEK_SET);
-    uint32_t string_adress = 0;
-    fread(&string_adress, 4, 1, dm->file);
+    uint32_t pointer_location = dm->text_section_offset + (text_id);
+    fseek(dm->file, pointer_location, SEEK_SET);
 
-    fseek(dm->file, text_section_offset + string_adress, SEEK_SET);
+    uint32_t string_offset = 0;
+    fread(&string_offset, 4, 1, dm->file);
+    fseek(dm->file, text_section_offset + string_offset, SEEK_SET);
+
+
     int i = 0;
     int c;
-    while (i < 511){
+    while (i < 2047){
         c = fgetc(dm->file);
-        if(c == 0 || c == EOF) break;
+        if(c == EOF ) break;
+        if(c == 0) {
+            int next = fgetc(dm->file);
+            if(next == 0 || next == EOF) {
+                break;
+            }
+            fseek(dm->file, -1, SEEK_CUR);
+            continue;
+        }
         dm->current_dialogue[i++] = c;
     }
     dm->current_dialogue[i] = '\0'; 
@@ -433,16 +441,25 @@ int main(int argc, char *argv[]) {
 
 
 
-    DialogueManager dm;
-    printf("Reading script...\n");
-    dm.file = fopen("/rd/e00_000_000.lin", "rb");
-    fseek(dm.file, 16, SEEK_SET);
-    dm.waiting_for_input = 0;
-    dm.window_visible = 0;
-    dm.script_finished = 0;
+    DialogueManager *dm =
+    (DialogueManager*)malloc(sizeof(DialogueManager));
+    if (dm == NULL){
+        printf("Failed to allocate memory for DialogueManager.\n");
+        return -1;
+    }
+    memset(dm, 0, sizeof(DialogueManager));
 
-    strcpy(dm.current_speaker, "MONOKUMA");
-    strcpy(dm.current_dialogue, ""); // Placeholder dialogue
+    printf("Reading script...\n");
+    dm->file = fopen("/rd/e00_000_000.lin", "rb");
+    fseek(dm->file, 0x08, SEEK_SET);
+    fread(&dm->text_section_offset, 4, 1, dm->file);
+
+    dm->waiting_for_input = 0;
+    dm->window_visible = 0;
+    dm->script_finished = 0;
+
+    strcpy(dm->current_speaker, "MONOKUMA");
+    strcpy(dm->current_dialogue, ""); // Placeholder dialogue
 
     printf("Initializing Monokuma...\n");
 
@@ -479,18 +496,18 @@ int main(int argc, char *argv[]) {
             if(cont) {
                 state = (cont_state_t*)maple_dev_status(cont);
                 if((state->buttons & CONT_A) && !(last_buttons & CONT_A)) {
-                    if(dm.waiting_for_input) {
-                        dm.waiting_for_input = 0;
+                    if(dm->waiting_for_input) {
+                        dm->waiting_for_input = 0;
                     }
                 }
                 last_buttons = state->buttons;
             }
 
 
-        update_script(&dm, popup_characters);
+        update_script(dm, popup_characters);
         for(int i = 0; i < 16; i++) {
             update_popup_character(&popup_characters[i]);
-            if(dm.window_visible) {
+            if(dm->window_visible) {
                 // If the dialogue window is visible, we could also update its position/animation here
 
                 //(was) commented out
@@ -520,9 +537,9 @@ int main(int argc, char *argv[]) {
         pvr_list_finish();
         pvr_scene_finish();
 
-        if(dm.window_visible){
-            bfont_draw_str(vram_s + (400*640 + 50), 640, 1, dm.current_speaker);
-            bfont_draw_str(vram_s + (430*640 + 50), 640, 1, dm.current_dialogue);
+        if(dm->window_visible){
+            bfont_draw_str(vram_s + (400*640 + 50), 640, 1, dm->current_speaker);
+            bfont_draw_str(vram_s + (430*640 + 50), 640, 1, dm->current_dialogue);
         }
     }
 
