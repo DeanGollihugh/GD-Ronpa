@@ -29,6 +29,7 @@ typedef struct {
     uint8_t char_id;
     uint8_t emotion_id;
     uint8_t pos_id;
+    
 
     char name[32];
     float x, y, z;
@@ -65,7 +66,9 @@ typedef struct{
 typedef struct {
     FILE *file; 
     int waiting_for_input; // 1 = Press A to continue 
-    uint32_t text_section_offset;         
+    uint16_t text_id;
+    uint32_t text_section_offset;  
+    uint32_t script_start_offset;       
     uint32_t opcode_base_offset;
     char current_speaker[32];
     char current_dialogue[2048];
@@ -81,24 +84,30 @@ typedef struct {
 
 //unit8 reads 1 byte, uint16 reads 2 bytes. they help...
 uint8_t read_byte(FILE *f){
-    uint8_t byte;
-    fread(&byte, sizeof(uint8_t), 1, f);
-    return byte;
+    uint8_t b;
+    if(fread(&b, sizeof(uint8_t), 1, f) != 1) return 0;
+    return b;
 }
 
 uint16_t readui16(FILE *f){
-    uint8_t buffer[2];
-    fread(buffer, 1, 2, f);
-    return (uint16_t)(buffer[0] | (buffer[1] << 8));
+    uint8_t b[2];
+    if(fread(b, sizeof(uint8_t), 2, f) != 2) return 0;
+    return (uint16_t)(b[0] << 8 | (b[1]));
 
+}
+
+uint32 read32(FILE *f){
+    uint8_t b[4];
+    if(fread(b, sizeof(uint8_t), 4, f) != 4) return 0;
+    return (uint32_t)(b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24));
 }
 
 // ======================================================================================================================================= //
 // Sorry, I'm really lazy but the layout for this section is function                                                                   == //
 //  -   get_dialogue                                                                                                                    == //
 //  -   op_display_dialogue                                                                                                             == //
-//  -   update script                                                                                                                   == // 
-//  -   draw & update "character"                                                                                                       == //
+//  -   draw & update "character"                                                                                                                   == // 
+//  -   update script                                                                                                     == //
 // ======================================================================================================================================= //
 
 void get_dialogue(DialogueManager *dm, uint16_t text_id); // lol
@@ -107,18 +116,23 @@ typedef void (*OpcodeFunction)(DialogueManager *dm, PopupCharacter *characters);
 OpcodeFunction opcode_function[256]; // Array of function pointers for opcodes
 
 void op_display_dialogue(DialogueManager *dm, PopupCharacter *characters) {
-    uint16_t text_id;
-    fread(&text_id, sizeof(uint16_t), 1, dm->file);
+    uint16_t text_id = readui16(dm->file);
+
     get_dialogue(dm, text_id);
     printf("Displaying Dialogue from Text ID %d: %s\n", text_id, dm->current_dialogue);
     dm->waiting_for_input = 1; // Wait for player to press A before continuing
+    printf("DEBUG: Current File POS: 0x%1x%\n", ftell(dm->file));
+
 }
 int opcode_args[256] = {0};
 void init_opcode_table(){
 
+   // yeah this gets nuked later
+
+
     opcode_args[0x00] = 2;
     opcode_args[0x01] = 3; //load sprite
-    opcode_args[0x02] = 2;
+    opcode_args[0x02] = 0; //
     opcode_args[0x03] = 1;
     opcode_args[0x04] = 4;
     opcode_args[0x05] = 2;
@@ -155,7 +169,7 @@ void init_opcode_table(){
     opcode_args[0x2D] = 0; // camera flash?
     opcode_args[0x2E] = 2; // Camera chake
     opcode_args[0x2F] = 10; // NULL
-    opcode_args[0x30] = 2; // Showbackground
+    opcode_args[0x30] = 3; // Showbackground
     opcode_args[0x32] = 1; // truyh bullets
     opcode_args[0x33] = 4; // SetGameState
     opcode_args[0x34] = 2; // go to label
@@ -210,7 +224,7 @@ void get_dialogue(DialogueManager *dm, uint16_t text_id ){
     long file_pos = ftell(dm->file);
     uint32_t text_section_offset = dm->text_section_offset;
 
-    uint32_t pointer_location = dm->text_section_offset + (text_id);
+    uint32_t pointer_location = dm->text_section_offset + (text_id * 4);
     fseek(dm->file, pointer_location, SEEK_SET);
 
     uint32_t string_offset = 0;
@@ -298,31 +312,36 @@ void draw_text(float x, float y, const char *text) {
 
 void update_script(DialogueManager *dm, PopupCharacter popup_characters[]){
 
-    if(dm->script_finished || dm->waiting_for_input) return;
+while (!dm->script_finished && !dm->waiting_for_input) {
 
-    uint8_t opcode = read_byte(dm->file);
-    printf("Read opcode: 0x%02X\n", opcode);
-
-    if(opcode == 0x70){
-        opcode = read_byte(dm->file);
-        printf("PREFIX 70: reading next byte 0x%02X\n", opcode);
-    }
-
-    if(opcode == 0x1A){
+long current_pos = ftell(dm->file);
+int byte = fgetc(dm->file);
+    if (byte == EOF){
         dm->script_finished = 1;
-        printf("end of script reached.\n");
-    } else if(opcode == 0x3A){
-        dm->waiting_for_input = 1;
-        printf("CODE 3A: Waiting for player input...press a devie\n");
-    }
-    if(opcode_function[opcode] != NULL) {
-        opcode_function[opcode](dm, popup_characters);
-    } else {
-        int args_to_skip = opcode_args[opcode];
-        fseek(dm->file, args_to_skip, SEEK_CUR);
-        printf("Unknown opcode: 0x%02X, skipped %d bytes\n", opcode, args_to_skip);
-    }
+        break;
+}
+uint8_t opcode = (uint8_t)byte;
+    if(opcode == 0x70){
+    int next_byte = fgetc(dm->file);
+    if(next_byte == EOF) break;
+    opcode = (uint8_t)next_byte;
+}
+    if(opcode == 0x1A){dm->script_finished = 1; break;}
+    if(opcode == 0x3A){dm->waiting_for_input = 1; break;}
 
+if(opcode_function[opcode]!= NULL){
+    opcode_function[opcode](dm, popup_characters);
+} else {
+    int args_to_skip = opcode_args[opcode];
+    fseek(dm->file, args_to_skip, SEEK_CUR);
+    printf("Unknown Opcode: 0x%02X,at POS 0x%1X (skipped %d bytes) Consult Opcode_function[opcode] Idiot...\n", opcode, current_pos, args_to_skip);
+
+if (args_to_skip == 0 && opcode == 0){
+    printf(" (args_to_skip == 0 && opcode == 0) AAAH AHHH LOOK AT ME\n");
+    break;
+}
+}
+}
 }
 
 // ======================================================================================================================================= //
@@ -451,8 +470,26 @@ int main(int argc, char *argv[]) {
 
     printf("Reading script...\n");
     dm->file = fopen("/rd/e00_000_000.lin", "rb");
-    fseek(dm->file, 0x08, SEEK_SET);
-    fread(&dm->text_section_offset, 4, 1, dm->file);
+    fseek(dm->file, 0, SEEK_SET);
+    uint32_t script_type = read32(dm->file);
+    dm->script_start_offset = read32(dm->file);
+    if(script_type == 0){
+        uint32_t file_size = read32(dm->file);
+        dm->text_section_offset = file_size;
+        printf("Loaded Text-Less File... Header Size: 0x%02X\n", dm->script_start_offset);
+    } else if(script_type == 1){
+        dm->text_section_offset = read32(dm->file);
+        uint32_t file_size = read32(dm->file);
+        printf("Loaded Text Script, Start: 0x%02X\n", dm->script_start_offset, dm->text_section_offset);
+    } else if (script_type == 2){
+        dm->text_section_offset = read32(dm->file);
+        printf("Type 2 Script (the good kind): Start: 0x%02X\n", dm->script_start_offset);
+    } 
+    else {
+        printf("ERROR! Unknown Script Type?? %d\n", script_type);
+    }
+    fseek(dm->file, dm->script_start_offset, SEEK_SET);
+
 
     dm->waiting_for_input = 0;
     dm->window_visible = 0;
