@@ -6,7 +6,7 @@ all: rm-elf $(TARGET)
 include $(KOS_BASE)/Makefile.rules
 
 clean:
-	-rm -f $(TARGET) $(OBJS) romdisk.img romdisk.o
+	-rm -f $(TARGET) $(OBJS) romdisk.img romdisk.o GDR.cdi
 
 rm-elf:
 	-rm -f $(TARGET)
@@ -18,6 +18,13 @@ romdisk.img:
 
 romdisk.o: romdisk.img
 	$(KOS_BASE)/utils/bin2o/bin2o romdisk.img romdisk romdisk.o
+
+cdi: $(TARGET)
+	rm -rf cd_root
+	mkdir -p cd_root/textures cd_root/scripts cd_root/media
+	cp textures/* cd_root/textures/
+	cp scripts/* cd_root/scripts/
+	mkdcdisc -e $(TARGET) -d cd_root -o GDR.cdi -N
 
 run: $(TARGET)
 	$(KOS_LOADER) $(TARGET)

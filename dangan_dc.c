@@ -1,9 +1,11 @@
 /*************************************************************************************/
 /*************************************************************************************/
-/*     Dreamcastanropa: A hopeful demake of the that one game                        */
+/*     GD-Ronpa: Lin file Adaptation Layer for Dreamcast                            */
 /*     Built by Dean Gollihugh                                                       */
-/*     good luck everybody else                                                      */
+/*     good luck everybody else                                    V0.1              */
 /*************************************************************************************/
+
+
 
 #include <stdio.h>
 #include <stdbool.h>
@@ -12,6 +14,7 @@
 #include <math.h>
 #include <dc/matrix.h>
 #include <kos.h>
+#include <dc/fs_iso9660.h>
 #include <kmg/kmg.h>
 #include <dc/biosfont.h>
 
@@ -21,13 +24,27 @@
 #include <dc/pvr/pvr_txr.h>
 
 #define REGISTRY_SIZE (sizeof(character_registry) / sizeof(CharacterMap))
+#define MAX_UI_ELEMENTS 64
+#define TEXTBOX_X 50.0f
+#define TEXTBOX_Y 350.0f
+#define TEXTBOX_W 540.0f
+#define TEXTBOX_H 110.0f
+#define NAMEPLATE_H 30.0f
+#define NAMEPLATE_GAP 2.0f
+
 
 KOS_INIT_FLAGS(INIT_DEFAULT);
 bool dc_running = true;
 extern uint8_t romdisk[];
 
-float cam_x = 0.0f, cam_y = 400.0f, cam_z = -1300.0f; // ADJUST THIS AFTER IMAGE IMPLIMENTATION
+
+
+float cam_x = 0.0f, cam_y = 0.0f, cam_z = 0.0f; // ADJUST THIS AFTER IMAGE IMPLIMENTATION
 float cam_rot = 0.0f;
+
+pvr_ptr_t font_tex = NULL;
+int font_tex_w = 128;
+int font_tex_h = 128;
 
 // ======================================================================================================================================= //
 // == Structs and tools for the junk drawer                                                                                             == //
@@ -72,11 +89,6 @@ typedef enum  {
         UI_CHOOSE_EVIDENCE = 35,
         UI_CHOOSE_PERSON = 37,
         UI_MONOMONOMACHINE = 41,
-        UI_VENDINGMACHINE = 44,
-        UI_ISLANDMODE = 50,
-        UI_MINIMAL = 51,
-        UI_LOGICDIVE = 71,
-        UI_SPLITSCREEN = 72,
 
         UI_TITLE = 73,
         UI_MAINMENU = 74,
@@ -123,6 +135,7 @@ typedef enum {
 		BGM_REBIRTH_REBUILD,
         BGM_RESET = 255
 } DanganMusic;
+
 
 typedef enum {
         ITEM_MINERAL_WATER,
@@ -263,13 +276,28 @@ typedef enum {
         SKILL_SP_MAX99 = 44
     } SkillList;
 
+typedef enum {
+        SPRITE_3D,
+        SPRITE_SHOW,
+        SPRITE_SHOW_DELAY,
+        SPRITE_HIDE,
+        SPRITE_HIDE_2,
+        SPRITE_HIDE_FADE_RIGHT,
+        SPRITE_LEAVE = 7
+}spritecode;
+
+typedef struct {
+    uint8_t char_id;
+    const char character_name[32];
+    
+} CharacterMap;
 
 typedef struct
 {
+    
     uint32_t color;
     uint8_t char_id;
     uint8_t emotion_id;
-    uint8_t pos_id;
     uint8_t active; // Is this character active? 1 = yes, 0 = no
 
     char name[32];
@@ -279,33 +307,65 @@ typedef struct
     float target_angle;
     float velocity;
     pvr_ptr_t texture;
-
+    CharacterMap character_registry[];
 
 } PopupCharacter;
 
 PopupCharacter popup_characters[16]; // A bundle of 16 students
 
-typedef struct
-{
-    uint8_t char_id;
-    const char character_name[32];
-    const char *vqv_path;
-} CharacterMap;
+
 
 CharacterMap character_registry[] = {
-    {0x00, "MONOKUMA", "/rd/MONOKUMA.vq"},
-    {0x01, "00_01", "/rd/00_01.vq"}
-    // None of these guys exist //
+    {0x00, "MAKOTO"},
+    {0x01, "KIYOTAKA"},
+    {0x02, "BYAKUYA"},
+    {0x03, "MONDO"},
+    {0x04, "LEON"},
+    {0x05, "HIFUMI"},
+    {0x06, "YASUHIRO"},
+    {0x07, "MAIZONO"},
+    {0x08, "KIRIGIRI"},
+    {0x09, "ASAHINA"},
+    {0x0A, "TOUKO"},
+    {0x0B, "OGAMI"},
+    {0x0C, "CELES"},
+    {0x0D, "JUNKO"},
+    {0x0E, "CHIHIRO"},
+    {0x0F, "MONOKUMA"},
+    {0x10, "JUNKO_ENOSHIMA"},
+    {0x11, "ALTEREGO"},
+    {0x12, "GENOCIDER"},
+    {0x13, "HEADMASTER"},
+    {0x14, "MAKOTO_MOM"},
+    {0x15, "MAKOTO_DAD"},
+    {0x16, "MAKOTO_SISTER"},
+    {0x17, "KIYOTAKA_MONDO"},
+    {0x18, "DAIYA"},
+    {0x19, "NARRATOR"},
+    {0x1B, "DEBATE"},
+    {0x1E, "UNKNOWN"},
+    {0x1F, "SYSTEM"},
 };
 
 
 
-typedef struct
-{
+typedef struct {
+    int target_action_id;
+    int id;
+    int focused_id;
+    bool active;
+    bool clickable;
     float x, y;
     float width, height;
     pvr_ptr_t txr;
-} PopupBackground;
+} UI_Element;
+
+typedef struct {
+    UI_Element elements[MAX_UI_ELEMENTS];
+    int focused_id;
+} UI_Context;
+
+UI_Context ui_ctx;
 
 typedef struct 
 {
@@ -313,15 +373,30 @@ typedef struct
     uint32_t file_offset;
 } ScriptLabel;
 
+typedef struct 
+{
+    uint16_t object_id;
+    uint32_t file_offset;
+} ObjectLabel;
+
+typedef struct 
+{
+    uint16_t char_id;
+    uint32_t file_offset;
+} CharacterLabel;
 
 //Moved Gamestate up with other enums ^^
 
 typedef struct
 {
     Gamestate current_mode;
-    UI_State current_menu;
+    UI_State current_menu[128];
+    DanganMusic current_piece[256];
+    ScriptLabel labels[256];
+    ObjectLabel objects[256];
+    CharacterLabel Chr[64];
     uint8_t *script_buffer;
-    uint8_t flags[256][256];
+    uint8_t flags[256];
     uint8_t obj_flag[256];
     uint8_t chr_flag[256];
     uint8_t option_flag[256];
@@ -330,21 +405,35 @@ typedef struct
     size_t pc;
 
     uint16_t text_id;
+    uint32_t return_pc;
     uint32_t text_section_offset;
     uint32_t script_start_offset;
     uint32_t opcode_base_offset;
     char current_speaker[32];
     char current_dialogue[2048];
-    int window_visible;
+    
+    
     int script_finished;
+    int wait_frames;
     int waiting_for_input; // 1 = Press A to continue        // 1obv
     int label_count;
-    ScriptLabel labels[256];
-    
-
+    int state_variable[64];
+    int selected_choice;
+    int choice_count;
+    struct {
+        char text[64];
+        uint16_t target_label;
+    }active_choices[8];
 } DialogueManager; // gamestate for story time
 
+typedef struct {
+    void (*on_set)(UI_Context *ctx, DialogueManager *dm, int state_val);
+    void (*on_render)(UI_Context *ctx, DialogueManager *dm);
+    void (*on_input)(UI_Context *ctx, DialogueManager *dm, const cont_state_t *pad, uint32_t pressed, PopupCharacter *characters);
+} UI_Handler;
 
+void get_dialogue(DialogueManager *dm, uint16_t text_id); // lol
+void update_script(DialogueManager *dm, PopupCharacter popup_characters[]);
 
 // ======================================================================================================================================= //
 // == 1byte and 2byte readers for .lin reading.                                                                                         == //
@@ -365,12 +454,336 @@ uint16_t readui16(DialogueManager *dm)
     return val;
 }
 
-uint32 read32(DialogueManager *dm)
+uint32_t read32(DialogueManager *dm)
 {
     if(dm->pc + 4 > dm->script_size) return 0;
     uint32_t val = (uint32_t)(dm->script_buffer[dm->pc] | (dm->script_buffer[dm->pc + 1] << 8) | (dm->script_buffer[dm->pc + 2] << 16) | (dm->script_buffer[dm->pc + 3] << 24));
     dm->pc += 4;
     return val;
+}
+
+pvr_ptr_t load_vqv(const char *filename, int *width, int *height)
+{
+    FILE *f = fopen(filename, "rb");
+
+    if (!f)
+    {
+        printf("[LOAD_VQV] Failed to open VQV file: %s\n", filename);
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    size_t size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+
+    pvr_ptr_t txr = pvr_mem_malloc(size);
+    fread(txr, 1, size, f);
+    fclose(f);
+
+/*
+    *width = 1024;
+    *height = 1024;
+*/
+    return txr;
+}
+
+
+void draw_text(const char *text, float start_x, float start_y, float scale, uint32_t color){
+    if(!text)return;
+    pvr_poly_cxt_t cxt;
+    pvr_poly_hdr_t hdr;
+    pvr_vertex_t vert;
+
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY, PVR_TXRFMT_ARGB4444 | PVR_TXRFMT_VQ_ENABLE | PVR_TXRFMT_TWIDDLED, font_tex_w, font_tex_h, font_tex, PVR_FILTER_NONE);
+    pvr_poly_compile(&hdr, &cxt);
+    pvr_prim(&hdr, sizeof(hdr));
+
+    float char_w = 8.0f * scale;
+    float char_h = 12.0f * scale;
+    float curr_x = start_x;
+    float curr_y = start_y;
+
+    float max_width = 480.0f;
+    float newlinespace = 4.0f;
+
+    for(int i = 0; text[i] != '\0'; i++){
+        char c = text[i];
+        if (c == '\n'){
+            curr_x = start_x;
+            curr_y += char_h + newlinespace;
+            continue;
+        }
+        if((curr_x - start_x + char_w) > max_width){
+            curr_x = start_x;
+            curr_y += char_h + newlinespace;
+
+        }
+
+    if (c < 32 || c > 126) c = '?';
+    int idx = c -32;
+    int grid_x = idx % 16;
+    int grid_y = idx / 16;
+
+    float px_left = grid_x * 8.0f;
+    float px_top = grid_y * 12.0f;
+
+    float u0 = px_left / (float)font_tex_w;
+    float v0 = px_top / (float)font_tex_h;
+    float u1 = (px_left + 8.0f) / (float)font_tex_w;
+    float v1 = (px_top + 12.0f) / (float)font_tex_h;
+
+    vert.flags = PVR_CMD_VERTEX;
+    vert.x = curr_x;
+    vert.y = curr_y;
+    vert.z = 15.0f;
+    vert.u = u0;
+    vert.v = v0;
+    vert.argb = color;
+    vert.oargb = 0.0f;
+    pvr_prim(&vert, sizeof(vert));
+
+    vert.x = curr_x + char_w;
+    vert.y = curr_y;
+    vert.z = 10.0f;
+    vert.u = u1;
+    vert.v = v0;
+    pvr_prim(&vert, sizeof(vert));
+
+    vert.x = curr_x;
+    vert.y = curr_y + char_h;
+    vert.z = 10.0f;
+    vert.u = u0;
+    vert.v = v1;
+    pvr_prim(&vert, sizeof(vert));
+
+    vert.flags = PVR_CMD_VERTEX_EOL;
+    vert.x = curr_x + char_w;
+    vert.y = curr_y + char_h;
+    vert.z = 10.0f;
+    vert.u = u1;
+    vert.v = v1;
+    pvr_prim(&vert, sizeof(vert));
+
+    curr_x += char_w - (1.0f * scale);
+    }
+
+}
+
+
+
+
+
+void execute_generic_animation(){
+
+}
+
+
+void sprite_code_act(PopupCharacter *characters, int slot, uint8_t sprite_opcode){
+   
+    switch ((spritecode)sprite_opcode){
+        case SPRITE_SHOW_DELAY: 
+        case SPRITE_3D: /* Biggest Prank ever */
+        case SPRITE_SHOW:
+        characters[slot].active = 1;
+        characters[slot].target_angle = 0.0f;
+        break;
+
+        case SPRITE_HIDE:
+        case SPRITE_HIDE_2:
+        case SPRITE_HIDE_FADE_RIGHT:
+        case SPRITE_LEAVE:
+        characters[slot].active = 0; 
+        characters[slot].target_angle = 90.0f;
+        break;
+    
+    }
+
+}
+
+void camera_opcode_act(PopupCharacter *characters, int slot){
+    if(!characters[slot].active) return;
+    cam_x = -characters[slot].x;
+    cam_y = -characters[slot].y;
+    cam_z = -characters[slot].z - 255.0f;
+
+}
+
+
+
+
+// ======================================================================================================================================= //
+
+void set_UI(UI_Context *ui_ctx, UI_State state){
+
+}
+
+void render_UI(UI_Context *ui_ctx, DialogueManager *dm){
+    pvr_poly_cxt_t cxt;
+    pvr_poly_hdr_t hdr;
+    pvr_vertex_t vert;
+
+    pvr_poly_cxt_col(&cxt, PVR_LIST_TR_POLY);
+    pvr_poly_compile(&hdr, &cxt);
+
+    UI_State active_state;
+    
+    if(dm->current_menu[UI_INVESTIGATE] == 1){
+        active_state = UI_INVESTIGATE;
+    } else if (dm->current_menu[UI_NAME] == 1){
+        active_state = UI_NAME;
+        
+    } else if (dm->current_menu[UI_TEXTBOX] == 1 || dm->current_menu[UI_THOUGHT] == 1){
+        active_state = UI_TEXTBOX;
+    } else if (dm->current_menu[UI_CHOOSE_OPTION] == 1){
+        active_state = UI_CHOOSE_OPTION;
+    }
+
+    
+    if (dm->current_menu[UI_NAME] == 1){
+        if (strlen(dm->current_speaker) > 0){
+                
+            draw_text(dm->current_speaker, 65.0f, 325.0f, 2.4f, PVR_PACK_COLOR(1.0f, 1.0f,1.0f, 0.0f));
+            } }
+
+
+    if(dm->current_menu[UI_TEXTBOX] == 1 || dm->current_menu[UI_TEXTBOX_ONLY] == 1 || dm->current_menu[UI_THOUGHT] == 1){
+        if(strlen(dm->current_dialogue) > 0){
+            draw_text(dm->current_dialogue, 95.0f, 365.0f, 1.1f, PVR_PACK_COLOR(1.0f, 1.0f, 1.0f, 1.0f));
+            }
+        }
+
+
+        pvr_poly_cxt_col(&cxt, PVR_LIST_TR_POLY);
+        pvr_poly_compile(&hdr, &cxt);
+    if (dm->current_menu[UI_INVESTIGATE] == 1){
+        
+        for (int i = 0; i < MAX_UI_ELEMENTS; i++){
+            if(dm->obj_flag[i] != 1){
+                ui_ctx->elements[i].id = i;
+                ui_ctx->elements[i].active = true;
+                ui_ctx->elements[i].clickable = true;
+                ui_ctx->elements[i].x = 100.0f + (i * 140.0f);
+                ui_ctx->elements[i].y = 150.0f; /* maybe look into finding this in an op*/
+                ui_ctx->elements[i].width = 100.0f;
+                ui_ctx->elements[i].height = 100.0f;
+
+
+            float x =    ui_ctx->elements[i].x;
+            float y =    ui_ctx->elements[i].y;
+            float w =   ui_ctx->elements[i].width;
+            float h =    ui_ctx->elements[i].height;
+
+            uint32_t col = (i == ui_ctx->focused_id) ? PVR_PACK_COLOR(1.0f, 1.0f, 1.0f,1.0f) : PVR_PACK_COLOR(1.0f,1.0f,0.0f,1.0f);
+            pvr_prim(&hdr, sizeof(hdr));
+
+            vert.flags = PVR_CMD_VERTEX;
+            vert.x = x; vert.y = y; vert.z = 17.0f;
+            vert.u = 0.0f; vert.v = 0.0f;
+            pvr_prim(&vert, sizeof(vert));
+
+            vert.x = x + w; vert.y = y; vert.z = 17.0f;
+            vert.u = 1.0f; vert.v = 0.0f;
+            pvr_prim(&vert, sizeof(vert));
+
+            vert.x = x; vert.y = y + h; vert.z = 17.0f;
+            vert.u = 0.0f; vert.v = 1.0f;
+            pvr_prim(&vert, sizeof(vert));
+
+            vert.flags = PVR_CMD_VERTEX_EOL;
+            vert.x = x + w; vert.y = y + h; vert.z = 17.0f;
+            vert.u = 1.0f; vert.v = 1.0f;
+            pvr_prim(&vert, sizeof(vert));
+        } else { 
+            ui_ctx->elements[i].active = false;
+        }
+    }
+
+}
+}
+
+ void handle_input_UI(DialogueManager *dm, UI_Context *ui_ctx, cont_state_t *state, PopupCharacter popup_characters[]){
+    if(!state) return;
+
+    static uint32_t last_ui_buttons = 0;
+    uint32_t button_pressed_this_frame = state->buttons & ~last_ui_buttons;
+    
+
+
+    if(dm->current_menu[UI_TEXTBOX] == 1 || dm->current_menu[UI_TEXTBOX_ONLY] == 1){
+
+        if ((state->buttons & CONT_A) && !(last_ui_buttons & CONT_A)){
+            if(dm->waiting_for_input == 1){
+            dm->waiting_for_input = 0;
+
+        if (dm->return_pc > 0){
+            dm->pc = dm->return_pc;
+            dm->return_pc = 0;
+            dm->current_menu[UI_INVESTIGATE] = 1;
+
+        }
+
+        } else {
+            dm->current_menu[UI_TEXTBOX] = 0;
+            dm->current_menu[UI_NAME] = 0;
+
+            memset(dm->current_dialogue, 0, sizeof(dm->current_dialogue));
+            memset(dm->current_speaker, 0, sizeof(dm->current_speaker));
+            }
+        }
+    }
+
+    if(dm->current_menu[UI_CHOOSE_OPTION] == 1){
+        if (state->buttons & CONT_DPAD_DOWN){
+            dm->selected_choice--;
+        }
+        if (state->buttons & CONT_DPAD_UP){
+            dm->selected_choice++;
+        }
+    }
+
+    if(dm->current_menu[UI_INVESTIGATE] == 1){
+        
+        if((state->buttons & CONT_DPAD_RIGHT) && !(last_ui_buttons & CONT_DPAD_RIGHT)){
+            int next_id = ui_ctx->focused_id;
+            for (int attempt = 0; attempt < MAX_UI_ELEMENTS; attempt++){
+              next_id = (next_id + 1) % MAX_UI_ELEMENTS;
+              if(dm->objects[next_id].file_offset > 0 || (next_id < 16 && popup_characters[next_id].active)){
+                ui_ctx->focused_id = next_id;
+                break;
+              }  
+            }   
+        }
+
+        if((state->buttons & CONT_DPAD_LEFT) && !(last_ui_buttons & CONT_DPAD_LEFT)){
+            int prev_id = ui_ctx->focused_id;
+            for(int attempt = 0; attempt < MAX_UI_ELEMENTS; attempt++){
+            prev_id = (prev_id - 1 + MAX_UI_ELEMENTS) % MAX_UI_ELEMENTS;
+            if(dm->objects[prev_id].file_offset > 0 || (prev_id < 16 && popup_characters[prev_id].active)){
+                ui_ctx->focused_id = prev_id;
+                break;
+            }
+        }
+    }
+
+        if ((state->buttons & CONT_A) && !(last_ui_buttons & CONT_A)){
+            uint8_t selected_obj = ui_ctx->focused_id;
+            if (dm->objects[selected_obj].file_offset > 0){
+                dm->obj_flag[selected_obj] = 1;
+
+                dm->return_pc = dm->pc;
+            
+                dm->pc = dm->objects[selected_obj].file_offset;
+                dm->current_menu[UI_INVESTIGATE] = 0;
+                dm->waiting_for_input = 0;
+
+            for (int i = 0; i < MAX_UI_ELEMENTS; i++){
+                ui_ctx->elements[i].active = false;
+            }
+        }
+        }
+    }
+   
+    
+    last_ui_buttons = state->buttons;
 }
 
 // ======================================================================================================================================= //
@@ -383,7 +796,7 @@ uint32 read32(DialogueManager *dm)
 //  -   update script                                                                                                                   == //
 // ======================================================================================================================================= //
 
-void get_dialogue(DialogueManager *dm, uint16_t text_id); // lol
+
 
 typedef void (*OpcodeFunction)(DialogueManager *dm, PopupCharacter *characters);
 OpcodeFunction opcode_function[256]; // Array of function pointers for opcodes
@@ -395,8 +808,75 @@ void op_display_dialogue(DialogueManager *dm, PopupCharacter *characters)
 
     get_dialogue(dm, text_id);
     printf("Displaying Dialogue from Text ID %d: %s\n", text_id, dm->current_dialogue);
-    printf("DEBUG: Current File POS: 0x%1x\n", dm->pc);
+     printf("DEBUG: Current File POS: 0x%1x\n", dm->pc);
+    dm->waiting_for_input = 1;
 }
+
+void op_textbox_format(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t textbox_arg = read_byte(dm);
+    printf("OPCODE[0x03]: snubbed (%02d is textboxFormat)\n", textbox_arg);
+
+}
+
+void op_voice(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t char_id     = read_byte(dm);
+    uint8_t chapter_dir = read_byte(dm);
+    uint8_t group       = read_byte(dm);
+    uint8_t voice_id    = read_byte(dm);
+    uint8_t arg3        = read_byte(dm);
+
+
+
+}
+
+void op_movie(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t arg1  = read_byte(dm);
+    uint8_t arg2 = read_byte(dm);
+
+
+
+    
+}
+
+void op_animation(DialogueManager *dm, PopupCharacter *characters){
+    uint16_t asset_dir = readui16(dm);
+    uint16_t arg2 = readui16(dm);
+    uint16_t arg3 = readui16(dm);
+    uint8_t  arg4 = read_byte(dm);
+    uint8_t  arg5 = read_byte(dm);
+    
+    char filepath[128];
+    int w, h; /* i is like an interval for the current keyframe (Not dealt with yet-- defealt to 0000 plz) */
+    int keyframe = 1;
+    
+    snprintf(filepath, sizeof(filepath), "/cd/media/system/fla_%03d/fla_%03d-[%04d].vq", asset_dir, asset_dir, keyframe);
+
+}
+
+void op_music(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t music_id     = read_byte(dm);
+    uint8_t damp_factor  = read_byte(dm);
+    uint8_t arg3         = read_byte(dm);
+
+    
+
+}
+
+void op_sound_a(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t group       = read_byte(dm);
+    uint8_t sound_id    = read_byte(dm);
+    uint8_t time        = read_byte(dm);
+
+}
+
+void op_sound_b(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t sound = read_byte(dm);
+    uint8_t time  = read_byte(dm);
+ }
+
+void op_trial_camera(DialogueManager *dm, PopupCharacter *characters){}
+
+void op_load_map(DialogueManager *dm, PopupCharacter *characters){}
 
 void op_load_script(DialogueManager *dm, PopupCharacter *characters){
     void pass_scan_scrpt(DialogueManager *dm);
@@ -411,7 +891,7 @@ void op_load_script(DialogueManager *dm, PopupCharacter *characters){
 
     FILE *f = fopen(filename, "rb");
     if(!f){
-        printf("Didn't find %s, Gonna Throw up: BLREHHEEJHDHEYHOI\n", filename);
+        printf("File %s not found, restarting current script\n", filename);
         dm->pc = dm->script_start_offset;
         dm->waiting_for_input = 0;
         return;
@@ -430,6 +910,11 @@ void op_load_script(DialogueManager *dm, PopupCharacter *characters){
             fseek(f, 0, SEEK_END);
                 dm->script_size = ftell(f);
                 fseek(f, 0, SEEK_SET);
+
+                if(dm->script_buffer != NULL){
+                    free(dm->script_buffer);
+                    dm->script_buffer = NULL;
+                    }
 
                 dm->script_buffer = (uint8_t *)malloc(dm->script_size);
                 if (dm->script_buffer == NULL){
@@ -455,7 +940,7 @@ void op_load_script(DialogueManager *dm, PopupCharacter *characters){
     }
     else if (script_type == 2){
                 dm->text_section_offset = read32(dm);
-        printf("Loaded Text Script (Horay!)... Start: 0x%X at Text Section 0x%X\n", (unsigned int)dm->script_start_offset, (unsigned int)dm->text_section_offset);
+        printf("Loaded Text Script... Start: 0x%X at Text Section 0x%X\n", (unsigned int)dm->script_start_offset, (unsigned int)dm->text_section_offset);
     }
     else
     {
@@ -473,19 +958,70 @@ void op_load_script(DialogueManager *dm, PopupCharacter *characters){
 
 
 void op_restart_script(DialogueManager *dm, PopupCharacter *characters){
-        printf("[0x1C]: Restart Script");
+        printf("[0x1C]: Restart Script\n");
         dm->pc = dm->script_start_offset;
         dm->waiting_for_input = 0;
 }
 
-void op_Sprite(DialogueManager *dm, PopupCharacter *chaqracters){
+void op_Sprite(DialogueManager *dm, PopupCharacter *characters){
     uint8_t slot        = read_byte(dm);
     uint8_t char_id     = read_byte(dm);
     uint8_t emotion_id  = read_byte(dm);
     uint8_t sprite_code = read_byte(dm);
     uint8_t cam_code    = read_byte(dm);
 
+    if(slot >= 16)return;
+    char vq_path[64];
     
+    snprintf(vq_path, sizeof(vq_path), "/rd/bustup_%02d_%02d.vq", char_id, emotion_id); /*lmk when this breaks too (Trialshav different files duh)*/
+
+    if(characters[slot].texture !=NULL){
+        pvr_mem_free(characters[slot].texture);
+        characters[slot].texture = NULL;
+    }
+    
+    //rember this
+    int w = 512;
+    int h = 512;
+    characters[slot].texture = load_vqv(vq_path, &w, &h);
+    if(!characters[slot].texture){
+        characters[slot].active = 0;
+        return;
+    }
+    
+    characters[slot].char_id = char_id;
+    characters[slot].emotion_id = emotion_id;
+    characters[slot].width = w;
+    characters[slot].height = h;
+    
+
+    characters[slot].x = (slot - 2.0f)*120.0f;
+    characters[slot].y = 0.0f;
+    characters[slot].z = 5.0f;
+
+    characters[slot].angle = 90.0f;
+
+    sprite_code_act(characters, slot, sprite_code);
+    camera_opcode_act(characters, slot);
+
+}
+
+void op_speaking(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t char_id = read_byte(dm);
+    printf("SPEAKING !!!!: 0x%02X\n", char_id);
+    int found = -1;
+    for (int i = 0; i < REGISTRY_SIZE; i++){
+        if(character_registry[i].char_id == char_id){
+            found = i;
+            break;
+        }
+    }
+    if (found == -1){
+        printf("NO SPEAKER FOUND?!!\n");
+        return;
+    }
+
+    strcpy(dm->current_speaker, character_registry[found].character_name);
 }
 
 void op_change_ui(DialogueManager *dm, PopupCharacter *characters){
@@ -494,16 +1030,18 @@ void op_change_ui(DialogueManager *dm, PopupCharacter *characters){
 
     printf("ChangeUI: 0x%02X --> State: %d\n", element, state);
 
+    dm->current_menu[element] = state;
+    set_UI(&ui_ctx, state);
+
 }
 
 void op_set_flag(DialogueManager *dm, PopupCharacter *characters){
-    uint8_t group       = read_byte(dm);
-    uint8_t flag_id     = read_byte(dm);
+    uint16_t flag_id     = readui16(dm);
     uint8_t flag_state  = read_byte(dm);
 
-    dm->flags[group][flag_id] = flag_state;
+    dm->flags[flag_id] = flag_state;
     dm->last_flag_state = flag_state;
-    printf("Set Flag G:0x%02X ID: 0x%02X --> State: 0x%d \n", group, flag_id, flag_state);
+    printf("Set Flag ID: 0x%02X --> State: 0x%d \n", flag_id, flag_state);
 
 
 }
@@ -532,9 +1070,42 @@ void op_set_option(DialogueManager *dm, PopupCharacter *characters){
     printf("Set Option ID: 0x%02X --> Result: %d\n", option_id, dm->last_flag_state);
 }
 
+void op_show_background(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t arg1 = read_byte(dm);
+    uint8_t arg2 = read_byte(dm);
+    uint8_t arg3 = read_byte(dm);
+    
+}
+
+void op_set_gamestate(DialogueManager *dm, PopupCharacter *characters){
+    uint8_t game_state      = read_byte(dm);
+    uint8_t command_byte    = read_byte(dm);
+    uint16_t value          = readui16(dm);
+
+    dm->current_mode = game_state;
+
+    switch (command_byte)
+    {
+    case 0: //SET = 0, ADD = 1, SUB = 2
+        dm->state_variable[game_state] = value;
+        break;
+    case 1:
+        dm->state_variable[game_state] += value;
+        break;
+
+    case 2:
+        dm->state_variable[game_state] -= value;
+        break;
+
+    default: //I would rather want this thing break violently but not rn
+        break;
+    }
+
+
+}
+
 void op_goto_label(DialogueManager *dm, PopupCharacter *characters){
-    uint8_t group        = read_byte(dm);
-    uint8_t target_label = read_byte(dm);
+    uint16_t target_label = readui16(dm);
 
     for(int i = 0; i < dm->label_count; i++){
         if(dm->labels[i].label_id == target_label){
@@ -544,49 +1115,73 @@ void op_goto_label(DialogueManager *dm, PopupCharacter *characters){
         }
     }
     printf("ERROR: goto label %d was not found!!\n", target_label);
+    dm->pc -= 2;
 }
 
 void op_cond_jump_label(DialogueManager *dm, PopupCharacter *characters){
-    uint8_t group           = read_byte(dm);
-    uint8_t flag_id         = read_byte(dm);
+    uint8_t flag_id           = readui16(dm);
     uint8_t expected_state  = read_byte(dm);
-    uint8_t target_label    = read_byte(dm);
-    printf("CheckFlagA: G: 0x%02X ID: 0x%02X --> %d (Current: %d)...", group, flag_id, expected_state, dm->flags[group][flag_id]);
-    if (dm->flags[group][flag_id] == expected_state){
-        for(int i = 0; i < dm->label_count; i++){
-            if(dm->labels[i].label_id == target_label){
+    uint8_t value_if_true   = read_byte(dm);
+    printf("CheckFlagA: ID: 0x%02X --> %d (Current: %d)...", flag_id, expected_state, dm->flags[flag_id]);
+    if (dm->flags[flag_id] == expected_state){
+        bool found = false;
+        dm->last_flag_state = value_if_true;
+       for(int i = 0; i < dm->label_count; i++){
+            if(dm->labels[i].label_id == value_if_true){
                 dm->pc = dm->labels[i].file_offset;
-                printf("  --> Condition Met! Jumping to Label %d (POS: 0x%lX)\n", target_label, (unsigned long)dm->pc);
+                printf("  --> Condition Met! Jumping to Label %d (POS: 0x%lX)\n", expected_state, (unsigned long)dm->pc);
+                found = true;
                 return;
             }
+            if(!found){ printf("ERROR: Target Label %d not found!!\n", expected_state);
+            } else {
+                dm->last_flag_state = 0;
+                printf("  --> Condition False! Continue with execution... \n");
+            }
         }
-        printf("ERROR: Target Label %d not found!!\n", target_label);
     }
-    else{
-        printf("  --> Condition False! Continue with execution... \n");
+}
+
+void If_flag_check(DialogueManager *dm, PopupCharacter *characters){
+    int flag_check = (dm->last_flag_state != 0) ? 1 : 0;
+    if(flag_check == 1){
+        op_goto_label(dm, characters);
     }
 }
 
 void op_CheckFlagB(DialogueManager *dm, PopupCharacter *characters){
-    uint8_t group           = read_byte(dm);
-    uint8_t flag_id         = read_byte(dm);
+    uint16_t flag_id         = readui16(dm);
+    uint16_t value_if_true  = readui16(dm);
     uint8_t expected_state  = read_byte(dm);
-    uint16_t target_label   = readui16(dm);
-    printf("CheckFlagB: G: 0x%02X ID: 0x%02X --> %d (Current: %d)...", group, flag_id, expected_state, dm->flags[group][flag_id]);
-    if(dm->flags[group][flag_id] == expected_state){
+
+    printf("CheckFlagB: ID: 0x%02X --> %d (Current: %d)...", flag_id, expected_state, dm->flags[flag_id]);
+    if(dm->flags[flag_id] == expected_state){
+        dm->flags[flag_id] = value_if_true;
+        dm->last_flag_state = value_if_true;
+        
         for(int i = 0; i < dm->label_count; i++){
-            if(dm->labels[i].label_id == target_label){
+            if(dm->labels[i].label_id == expected_state){
                 dm->pc = dm->labels[i].file_offset;
-                printf("  --> Condition Met! Jumping to Label %d (POS: 0x%lX)\n", target_label, (unsigned long)dm->pc);
+                printf("  --> Condition Met! Jumping to Label %d (POS: 0x%lX)\n", expected_state, (unsigned long)dm->pc);
                 return;
-            }
-        }
-        printf("ERROR: Target Label %d not found!!\n", target_label);
+            } printf("ERROR: Target Label %d not found!!\n", expected_state);
+        } 
+        
     }
     else{
         printf("  --> Condition False! Continue with execution... \n");
     }
 }
+
+void op_wait_frame(DialogueManager *dm, PopupCharacter *characters){
+////
+//
+//
+///
+////
+////
+}
+
 
 
 int opcode_args[256] = {0};
@@ -655,16 +1250,27 @@ void init_opcode_table()
 
     
     opcode_function[0x02] = op_display_dialogue;
+    opcode_function[0x03] = op_textbox_format;
+
+    
     opcode_function[0x19] = op_load_script;
     opcode_function[0x1C] = op_restart_script;
+    opcode_function[0x1E] = op_Sprite;
+    opcode_function[0x21] = op_speaking;
+    opcode_function[0x25] = op_change_ui;
     opcode_function[0x26] = op_set_flag;
     opcode_function[0x27] = op_check_character;
     opcode_function[0x29] = op_check_object;
     opcode_function[0x2A] = op_check_label;
     opcode_function[0x2B] = op_set_option;
+    opcode_function[0x30] = op_show_background;
+    opcode_function[0x33] = op_set_gamestate;
     opcode_function[0x34] = op_goto_label;
     opcode_function[0x35] = op_cond_jump_label;
     opcode_function[0x36] = op_CheckFlagB;
+    opcode_function[0x3B] = op_wait_frame;
+    opcode_function[0x3C] = If_flag_check;
+
 }
 
 void pass_scan_scrpt(DialogueManager *dm){
@@ -680,45 +1286,35 @@ void pass_scan_scrpt(DialogueManager *dm){
         if(opcode == 0x1A)break;
         if(opcode == 0x2A){
             if(scan_pc + 2 >  dm->script_size) break;
-            uint8_t group   = dm->script_buffer[scan_pc++];
-            uint8_t label_id = dm->script_buffer[scan_pc++];
+            uint16_t label_id = (uint16_t)(dm->script_buffer[scan_pc] << 8 | dm->script_buffer[scan_pc+ 1]);
             
             
             if(dm->label_count < 256){
                 dm->labels[dm->label_count].label_id = label_id;
                 dm->labels[dm->label_count].file_offset = scan_pc;
-                printf("First Read Label G:%d ID: %d --> Offset 0x%lX\n", group, label_id, (unsigned long)scan_pc);
+                printf("First Read Label ID: %d --> Offset 0x%lX\n",label_id, (unsigned long)scan_pc);
                 dm->label_count++;
             }
 
+        }   // The Following adds Object and Character branching paths within one file
+            // 'Chr' and 'objects' follow format of labels... sorry.
+        else if(opcode == 0x27){
+            if(scan_pc + 1 > dm->script_size) break;
+            uint8_t char_id = dm->script_buffer[scan_pc++];
+            dm->Chr[char_id].file_offset = scan_pc;
+            printf("First Read CHAR_ID: 0x%02X --> Offset: 0x%lX\n", char_id, (unsigned long)scan_pc);
+        }
+        else if (opcode == 0x29){
+            if(scan_pc + 1 > dm->script_size) break;
+            uint8_t object_id = dm->script_buffer[scan_pc++];
+            dm->objects[object_id].file_offset = scan_pc;
+            printf("First Read OBJECT: 0x%02X --> Offset: 0x%0lX\n", object_id, (unsigned long)scan_pc);
         }
         else{scan_pc += opcode_args[opcode];}
     }
     printf("Scan complete: Indexed %d Labels ---\n", dm->label_count);
 }
 
-pvr_ptr_t load_vqv(const char *filename, int *width, int *height)
-{
-    FILE *f = fopen(filename, "rb");
-
-    if (!f)
-    {
-        printf("[LOAD_VQV] Failed to open VQV file: %s\n", filename);
-        return NULL;
-    }
-    fseek(f, 0, SEEK_END);
-    size_t size = ftell(f);
-    fseek(f, 0, SEEK_SET);
-
-    pvr_ptr_t txr = pvr_mem_malloc(size);
-    fread(txr, 1, size, f);
-    fclose(f);
-
-    *width = 1024;
-    *height = 1024;
-
-    return txr;
-}
 
 void get_dialogue(DialogueManager *dm, uint16_t text_id)
 {
@@ -738,6 +1334,12 @@ void get_dialogue(DialogueManager *dm, uint16_t text_id)
     }
     int i = 0;
     uint32_t curr = target_address;
+    int in_tag = 0;
+
+    if( curr + 1 < dm->script_size && dm->script_buffer[curr] == 0xFF && dm->script_buffer[curr + 1] == 0xFE){
+        curr+= 2; // This addition gets rid of like header bytes for each  
+    }
+
     while (i < 2047 && curr < dm->script_size){
         uint8_t c = dm->script_buffer[curr++];
         if (c == 0){
@@ -746,59 +1348,55 @@ void get_dialogue(DialogueManager *dm, uint16_t text_id)
             }
             continue;
         }
+        
+
+        if (c == '<'){
+            in_tag = 1;
+        }
+        if (c == '>'){
+            in_tag = 0;
+            continue;
+        }
+        if (in_tag) {
+            continue;
+        }
+        if (c < 32) continue;
         dm->current_dialogue[i++] = (char)c;
     }
     dm->current_dialogue[i] = '\0';
 }
 
-void draw_textbox_bg()
-{
+void render_choose_option(DialogueManager *dm){
+    float start_x   = 120.0f;
+    float start_y   = 140.0f;
+    float box_w     = 400.0f;
+    float box_h     = 45.0f;
+    float spacing   = 12.0f;
     pvr_poly_cxt_t cxt;
     pvr_poly_hdr_t hdr;
     pvr_vertex_t vert;
-    pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY, PVR_TXRFMT_ARGB4444 | PVR_TXRFMT_VQ_ENABLE | PVR_TXRFMT_TWIDDLED, 512, 256, ((uint8_t *)popup_characters[0].texture), PVR_FILTER_BILINEAR);
+     
+    pvr_poly_cxt_col(&cxt, PVR_LIST_TR_POLY);
     pvr_poly_compile(&hdr, &cxt);
-    pvr_prim(&hdr, sizeof(hdr));
+    int count = (dm->choice_count > 0) ? dm->choice_count : 2;
 
-    // Draw a simple rectangle as the textbox background
-    vert.flags = PVR_CMD_VERTEX;
-    vert.x = 50;
-    vert.y = 350;
-    vert.z = 5.0f;
-    vert.u = 0.0f;
-    vert.v = 0.0f;
-    vert.argb = PVR_PACK_COLOR(1.0f, 1.0f, 1.0f, 1.0f);
-    pvr_prim(&vert, sizeof(vert));
+    for(int i = 0; i < count; i++){
+        float y = start_y + (i * (box_h + spacing));
+        pvr_prim(&hdr, sizeof(hdr));
+        float r, g, b, a;
+        if(i == dm->selected_choice){
+            r = 1.0f; g = 1.0f; b = 0.2f; a= 0.5f;
+        } else {r = 0.1f; g = 0.1f; b= 0.1f; a = 0.2f;}
+    }
 
-    vert.x = 562; // 50 + width of 512
-    vert.y = 350;
-    vert.u = 1.0f;
-    vert.v = 0.0f;
-    pvr_prim(&vert, sizeof(vert));
-
-    vert.x = 50;
-    vert.y = 606; // 350 + height of 256
-    vert.u = 0.0f;
-    vert.v = 1.0f;
-    pvr_prim(&vert, sizeof(vert));
-
-    vert.flags = PVR_CMD_VERTEX_EOL;
-
-    vert.x = 562;
-    vert.y = 606;
-    vert.u = 1.0f;
-    vert.v = 1.0f;
-    pvr_prim(&vert, sizeof(vert));
 }
-
-// ======================================================================================================================================= //
-// == draw_text is a Placeholder and is broken and gone                                                                                          == //
-// ======================================================================================================================================= //
-
 
 
 void update_script(DialogueManager *dm, PopupCharacter popup_characters[])
 {
+    if(dm->current_menu[UI_INVESTIGATE] == 1 || dm->waiting_for_input == 1 ||dm->script_finished){
+        return;
+    }
 
     while (!dm->script_finished && !dm->waiting_for_input)
     {
@@ -813,10 +1411,9 @@ void update_script(DialogueManager *dm, PopupCharacter popup_characters[])
         if (opcode == 0x70){
             if (dm->pc >= dm->script_size) break;
             opcode = dm->script_buffer[dm->pc++];
-        }
+        
             if (opcode == 0x1A){
             dm->script_finished = 1;
-            dm->window_visible = 0;
             printf("End Script Command, Goodbye lol\n");
             break;
         }
@@ -826,18 +1423,19 @@ void update_script(DialogueManager *dm, PopupCharacter popup_characters[])
         }
             if (opcode_function[opcode] != NULL){
                 opcode_function[opcode](dm, popup_characters);
+            
         }
             else {
                 int args_to_skip = opcode_args[opcode];
-                printf("Unknown Opcode: 0x%02X,at POS 0x%lX (skipped %d bytes) Consult Opcode_function[opcode] Idiot...\n", opcode, current_pos, args_to_skip);
+                printf("Unknown Opcode: 0x%02X,at POS 0x%lX (skipped %d bytes) Consult Opcode_function[opcode]...\n", opcode, current_pos, args_to_skip);
                 dm->pc += args_to_skip;
                 if (args_to_skip == 0 && opcode == 0){
-                printf(" (args_to_skip == 0 && opcode == 0) AAAH AHHH LOOK AT ME\n");
+                printf(" (args_to_skip == 0 && opcode == 0)\n");
                 break;
                 }
         }
     }
-}
+}}
 
 // ======================================================================================================================================= //
 // == This makes the character actually POP...                                                                                          == //
@@ -887,13 +1485,13 @@ void draw_popup_character(PopupCharacter *c)
     pvr_poly_compile(&hdr, &cxt);
     pvr_prim(&hdr, sizeof(hdr));
 
-    /***************************** BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN *****************************/
+
 
     float w2 = c->width / 2.0f;
-    float h = c->height;
+    float h2 = c->height / 2.0f;
 
     float points[4][3] = {
-        {-w2, -h, 0.0f}, {w2, -h, 0.0f}, {-w2, 0.0f}, {w2, 0.0f}};
+        {-w2, -h2, 0.0f}, {w2, -h2, 0.0f}, {-w2, h2, 0.0f}, {w2, h2, 0.0f}};
     float u[4] = {0.0f, 1.0f, 0.0f, 1.0f};
     float v[4] = {0.0f, 0.0f, 1.0f, 1.0f};
 
@@ -915,24 +1513,10 @@ void draw_popup_character(PopupCharacter *c)
         vert.oargb = 0.0f;
         pvr_prim(&vert, sizeof(vert));
     }
-    /***************************** BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN BROKEN *****************************/
+    
 }
 
-void cycle_popup_texture(PopupCharacter *c){
-    static int current_index = 0;
-    current_index = (current_index + 1) % REGISTRY_SIZE;
 
-    if(c->texture != NULL){
-        pvr_mem_free(c->texture);
-        c->texture = NULL;
-    }
-    int w, h;
-    c->texture = load_vqv(character_registry[current_index].vqv_path, &w, &h);
-    c->width = w;
-    c->height = h;
-    strcpy(c->name, character_registry[current_index].vqv_path);
-
-}
 
 
 // ======================================================================================================================================= //
@@ -945,6 +1529,8 @@ int main(int argc, char *argv[])
     pvr_init_defaults();
     pvr_set_bg_color(0.0f, 0.0f, 0.0f);
     fs_romdisk_mount("/rd", romdisk, 0); // Mount the romdisk containing assets
+    font_tex = load_vqv("/rd/font.vq", &font_tex_w, &font_tex_h);
+
 
     printf("Initializing opcode table...\n");
     init_opcode_table();
@@ -958,7 +1544,14 @@ int main(int argc, char *argv[])
     }
     memset(dm, 0, sizeof(DialogueManager));
 
-    FILE *f = fopen("/rd/e00_002_000.lin", "rb");
+    
+    memset(&ui_ctx, 0, sizeof(UI_Context));
+
+    // here will be a main menu hopefully and then it will load whatever file it wants smh.
+
+    // Initial file uploader... 
+
+    FILE *f = fopen("/rd/e00_000_000.lin", "rb");
     if(!f){
         printf("Error: Failed to open file.\n");
         return -1;
@@ -1005,11 +1598,10 @@ int main(int argc, char *argv[])
     dm->pc = dm->script_start_offset;
 
     dm->waiting_for_input = 0;
-    dm->window_visible = 0;
+    
     dm->script_finished = 0;
 
-    strcpy(dm->current_speaker, "MONOK0000MA");
-    strcpy(dm->current_dialogue, ""); // Placeholder dialogue
+
 
     printf("Initializing Monokuma...\n");
 
@@ -1017,7 +1609,7 @@ int main(int argc, char *argv[])
     strcpy(popup_characters[0].name, "MONOKUMA");
     popup_characters[0].texture = load_vqv("/rd/MONOKUMA.vq", &w, &h);
 
-    popup_characters[0].width = 1024.0f; // (float)w previously idk
+    popup_characters[0].width = 1024.0f;
     popup_characters[0].height = 1024.0f;
     popup_characters[0].x = 0.f;
     popup_characters[0].y = 0.f;
@@ -1047,6 +1639,9 @@ int main(int argc, char *argv[])
         if (cont)
         {
             state = (cont_state_t *)maple_dev_status(cont);
+
+            handle_input_UI(dm, &ui_ctx, state, popup_characters);
+
             // camera
             if (state->buttons & CONT_DPAD_UP)
                 cam_z += 5.0f;
@@ -1066,18 +1661,7 @@ int main(int argc, char *argv[])
                 popup_characters[0].target_angle = 0.0f;
             }
 
-            if ((state->buttons & CONT_A) && !(last_buttons & CONT_A))
-            {
-                if (dm->waiting_for_input)
-                {
-                    dm->waiting_for_input = 0;
-                }
-            }
-            if(state->buttons & CONT_X){
-                if(!(last_buttons & CONT_X)){
-                    cycle_popup_texture(&popup_characters[0]);
-                }
-            }
+
             last_buttons = state->buttons;
         }
 
@@ -1085,12 +1669,7 @@ int main(int argc, char *argv[])
         for (int i = 0; i < 16; i++)
         {
             update_popup_character(&popup_characters[i]);
-            if (dm->window_visible)
-            {
-                // If the dialogue window is visible, we could also update its position/animation here
 
-            
-            }
         }
 
     // ==================== //
@@ -1111,6 +1690,18 @@ int main(int argc, char *argv[])
                 draw_popup_character(&popup_characters[i]);
             }
         }
+
+
+        for (int i = 0; i < 16; i++){
+            if (dm->current_menu[UI_CHOOSE_OPTION] == 1)
+            {
+                render_choose_option(dm);
+            }
+        }
+
+// -----------------------------------------------------------------------
+
+        render_UI(&ui_ctx, dm);
 
         pvr_list_finish();
         pvr_scene_finish();
